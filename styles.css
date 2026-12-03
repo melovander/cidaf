@@ -30,7 +30,7 @@ html, body {
 }
 
 body {
-  padding-bottom: 88px;
+  padding-bottom: 96px;
   min-height: 100vh;
 }
 
@@ -38,6 +38,14 @@ h1, h2, h3 { line-height: 1.25; margin: 0 0 8px; }
 p { margin: 0 0 8px; }
 
 button, input, select { font: inherit; }
+
+/* Foco visível em todos os controles (teclado) */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 3px solid #8fb0d8;
+  outline-offset: 2px;
+}
 
 .app-header {
   position: sticky;
@@ -83,6 +91,8 @@ button, input, select { font: inherit; }
   line-height: 1;
   padding: 6px 10px;
   margin-left: -8px;
+  min-width: 44px;
+  min-height: 44px;
   cursor: pointer;
   border-radius: 8px;
 }
@@ -231,7 +241,11 @@ main#app {
   color: var(--color-primary);
   font-weight: 600;
   font-size: .9rem;
-  padding: 0 0 10px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  margin: -8px 0 4px;
   cursor: pointer;
 }
 
@@ -251,8 +265,8 @@ main#app {
   gap: 8px;
   border: 1px solid var(--color-border);
   border-radius: 8px;
-  padding: 10px;
-  margin-bottom: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
   background: #f9fafc;
   position: relative;
 }
@@ -267,12 +281,14 @@ main#app {
   color: var(--color-danger);
   border: 1px solid var(--color-danger);
   border-radius: 8px;
-  padding: 4px 10px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
   font-size: .82rem;
   cursor: pointer;
   line-height: 1.4;
 }
-.linha-item .field-group:first-child { padding-right: 84px; }
+.linha-item .field-group:first-child { padding-right: 92px; }
 
 .btn-secondary {
   display: block;
@@ -287,10 +303,13 @@ main#app {
   font-weight: 600;
 }
 
+.btn-secondary[hidden] { display: none; }
+
 .toggle-group .switch {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-height: 44px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -322,9 +341,11 @@ main#app {
 }
 .result-table th, .result-table td {
   text-align: left;
+  vertical-align: top;
   padding: 8px;
   border-bottom: 1px solid var(--color-border);
 }
+.result-table th:last-child, .result-table td:last-child { text-align: right; }
 
 .alert-box {
   border-radius: 8px;
