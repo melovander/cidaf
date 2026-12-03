@@ -12,7 +12,7 @@
     "observacao_texto": "Todos os valores e descrições refletem o texto VIGENTE, já com as alterações do Decreto 11.728/2025.",
     "principios_do_app": [
       "O app NÃO sugere enquadramento; o servidor (AFEA ou médico veterinário oficial) escolhe a infração. O app apenas calcula o valor e auxilia na confecção da descrição.",
-      "A URF/AC é fixa no código e só é atualizada pelo autor do app, via nova versão. Não é editável pelo usuário final."
+      "A URF/AC fica neste arquivo de dados (meta.urf_ac) e só é atualizada pelo autor do app, via nova versão. Não é editável pelo usuário final."
     ],
     "urf_ac": {
       "valor_reais": 124.47,
@@ -68,8 +68,8 @@
       { "especie": "Ovino", "forma": "por cabeça", "urf": 0.5 },
       { "especie": "Caprino", "forma": "por cabeça", "urf": 0.5 },
       { "especie": "Suídeos", "forma": "por cabeça", "urf": 0.5 },
-      { "especie": "Aves 1 dia", "forma": "por cabeça", "urf_variavel": 0.008, "urf_fixo_por_auto": 0.047, "nota": "0,008 por cabeça MAIS 0,047 URF fixo por auto." },
-      { "especie": "Ovos férteis", "forma": "por unidade", "urf_variavel": 0.008, "urf_fixo_por_auto": 0.047, "nota": "0,008 por unidade MAIS 0,047 URF fixo por auto." },
+      { "especie": "Aves 1 dia", "forma": "por cabeça", "urf_variavel": 0.008, "urf_fixo_por_auto": 0.047, "urf_fixo_aplica_multiplicador": true, "nota": "0,008 por cabeça MAIS 0,047 URF fixo por auto." },
+      { "especie": "Ovos férteis", "forma": "por unidade", "urf_variavel": 0.008, "urf_fixo_por_auto": 0.047, "urf_fixo_aplica_multiplicador": true, "nota": "0,008 por unidade MAIS 0,047 URF fixo por auto." },
       { "especie": "Demais aves", "forma": "por cabeça", "urf": 0.1 },
       { "especie": "Peixes Vivos", "forma": "por cabeça", "urf": 0.047 },
       { "especie": "Alevinos/ovos/cistos", "forma": "por milheiro", "urf": 1.0 },

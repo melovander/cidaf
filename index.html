@@ -60,9 +60,9 @@
     <div class="field-group">
       <label for="multa-tipo">Tipo de multa</label>
       <select id="multa-tipo">
-        <option value="por_cabeca">Por cabeça (Anexo II) - art. 228, §3º/§4º/§5º</option>
-        <option value="declaracao_rebanho">Declaração de rebanho fora do prazo - art. 228, §6º</option>
-        <option value="valor_fixo">Valor fixo - art. 228, §7º</option>
+        <option value="por_cabeca">Por cabeça (Anexo II)</option>
+        <option value="declaracao_rebanho">Declaração de rebanho fora do prazo</option>
+        <option value="valor_fixo">Valor fixo</option>
       </select>
     </div>
 
@@ -83,11 +83,11 @@
       <div class="field-group toggle-group">
         <label class="switch">
           <input type="checkbox" id="multa-reincidencia">
-          <span>Reincidência (multiplica o total por 2)</span>
+          <span id="multa-reincidencia-label">Reincidência</span>
         </label>
       </div>
 
-      <div id="multa-resultado" class="result-box"></div>
+      <div id="multa-resultado" class="result-box" aria-live="polite"></div>
     </div>
   </section>
 
@@ -104,7 +104,7 @@
       <button type="button" id="taxa-trocar" class="btn-link">&#8592; Escolher outra taxa</button>
       <div id="taxa-infracao-texto" class="infracao-texto"></div>
       <div id="taxa-campos"></div>
-      <div id="taxa-resultado" class="result-box"></div>
+      <div id="taxa-resultado" class="result-box" aria-live="polite"></div>
     </div>
   </section>
 
@@ -121,7 +121,7 @@
       <button type="button" id="gta-trocar" class="btn-link">&#8592; Escolher outro grupo</button>
       <div id="gta-infracao-texto" class="infracao-texto"></div>
       <div id="gta-campos"></div>
-      <div id="gta-resultado" class="result-box"></div>
+      <div id="gta-resultado" class="result-box" aria-live="polite"></div>
     </div>
   </section>
 
@@ -141,6 +141,12 @@
   <span class="footer-credit">Desenvolvido por Vander da Rocha Melo</span>
 </footer>
 
+<div id="update-banner" class="update-banner" hidden>
+  <span>Nova versão disponível (dados ou URF atualizados).</span>
+  <button type="button" id="update-reload" class="btn-primary">Atualizar agora</button>
+</div>
+
+<script src="calc.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

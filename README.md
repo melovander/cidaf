@@ -16,7 +16,9 @@ Nada e hardcoded no `app.js`.
 ```
 index.html              tela e as 4 abas (multas, taxas, GTA, busca)
 styles.css              estilos mobile-first, alto contraste
-app.js                  toda a logica (le o JSON, calcula, monta textos)
+calc.js                 funcoes puras de calculo (aritmetica em inteiros, sem DOM)
+app.js                  interface (le o JSON, valida campos, monta textos)
+tests/calc.test.js      testes dos calculos (rodar: node --test tests/calc.test.js)
 manifest.json           metadados do PWA (nome, icones, modo standalone)
 service-worker.js       cache offline (CACHE_VERSION controla a atualizacao)
 data/idaf_infracoes.json  base de dados legal (fonte unica de verdade)
@@ -54,6 +56,21 @@ tambem incremente o `CACHE_VERSION`.
    subir (`git push`) — o GitHub Pages atualiza automaticamente em alguns
    minutos. Lembre-se de subir o `CACHE_VERSION` para que quem ja instalou
    o app no celular receba a atualizacao.
+
+## Testes
+
+Os calculos ficam em `calc.js` e sao testados com o Node (sem instalar nada):
+
+```
+node --test tests/calc.test.js
+```
+
+Valores em R$ sao calculados em centavos inteiros, com arredondamento meio para
+cima (ex.: 186,705 -> R$ 186,71).
+
+A parcela fixa "por auto" de Aves 1 dia e Ovos ferteis entra uma vez por especie
+no auto. O campo `urf_fixo_aplica_multiplicador` no JSON define se ela e
+multiplicada pelo §4º/§5º (`true`) ou nao (`false`).
 
 ## Uso offline
 

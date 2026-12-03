@@ -1,10 +1,11 @@
-const CACHE_VERSION = "v9";
+const CACHE_VERSION = "v10";
 const CACHE_NAME = `idaf-multas-${CACHE_VERSION}`;
 
 const ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
+  "./calc.js",
   "./app.js",
   "./manifest.json",
   "./data/idaf_infracoes.json",
@@ -16,7 +17,9 @@ const ASSETS = [
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(ASSETS))
+      // cache: "reload" ignora o cache HTTP do navegador/CDN, para não gravar
+      // a versão antiga do JSON ou do app no cache novo.
+      .then((cache) => cache.addAll(ASSETS.map((url) => new Request(url, { cache: "reload" }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -38,11 +41,18 @@ self.addEventListener("fetch", (event) => {
       if (cached) return cached;
       return fetch(event.request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          // Só guarda respostas válidas (não guarda 404/500).
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
           return response;
         })
-        .catch(() => cached);
+        .catch(() => {
+          // Offline e fora do cache: para navegação, devolve a página principal.
+          if (event.request.mode === "navigate") return caches.match("./index.html");
+          return Response.error();
+        });
     })
   );
 });

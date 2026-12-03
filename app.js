@@ -26,12 +26,49 @@ function formatBRL(n) {
   return "R$ " + (Number(n) || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function urfToReais(urf) {
-  return urf * DATA.meta.urf_ac.valor_reais;
+function formatNum(n) {
+  return (Number(n) || 0).toLocaleString("pt-BR", { maximumFractionDigits: 4 });
 }
 
-function clamp(n, min, max) {
-  return Math.min(Math.max(n, min), max);
+/* Valor em R$ de um total em URF, calculado em centavos inteiros (meio para cima). */
+function formatReaisDeUrf(urf) {
+  const centavos = CidafCalc.urfParaCentavos(urf, DATA.meta.urf_ac.valor_reais);
+  return formatBRL(centavos / 100);
+}
+
+/* ---------------- Validação de campos numéricos ---------------- */
+
+/*
+ * Lê um <input type="number"> e devolve { ok, value, msg }.
+ * opts: { integer, min, max, required }
+ */
+function readNumberInput(input, opts) {
+  const o = Object.assign({ integer: true, min: 0, max: Infinity }, opts);
+  if (input.validity && input.validity.badInput) {
+    return { ok: false, value: null, msg: "Número inválido. Use apenas algarismos (e ponto ou vírgula para decimais, se o campo aceitar)." };
+  }
+  const txt = (input.value || "").trim();
+  if (txt === "") return { ok: false, value: null, msg: "Informe um valor." };
+  const n = Number(txt.replace(",", "."));
+  if (!Number.isFinite(n)) return { ok: false, value: null, msg: "Número inválido." };
+  if (o.integer && !Number.isInteger(n)) return { ok: false, value: null, msg: "Use um número inteiro." };
+  if (n < o.min) return { ok: false, value: null, msg: `O valor mínimo é ${formatNum(o.min)}.` };
+  if (n > o.max) return { ok: false, value: null, msg: `O valor máximo é ${formatNum(o.max)}.` };
+  return { ok: true, value: n, msg: "" };
+}
+
+/* Mostra/esconde a mensagem de erro ligada a um campo (elemento id = input.id + "-err"). */
+function showFieldError(input, msg) {
+  const err = el(`${input.id}-err`);
+  if (err) {
+    err.hidden = !msg;
+    err.textContent = msg || "";
+  }
+  input.setAttribute("aria-invalid", msg ? "true" : "false");
+}
+
+function renderResultadoInvalido(msg) {
+  return `<div class="alert-box warning">${msg}</div>`;
 }
 
 /* ---------------- Copiar para a área de transferência ---------------- */
@@ -125,29 +162,27 @@ function renderHomeDisclaimer() {
 /* ---------------- Regras transversais (multas) ---------------- */
 
 function applyRegrasTransversais(rawTotal, reincidencia) {
-  const regras = DATA.meta.regras_transversais;
-  let total = rawTotal;
-  if (reincidencia) total *= regras.reincidencia.multiplicador;
-  const piso = regras.piso_multa_urf.valor;
-  let pisoAplicado = false;
-  if (total > 0 && total < piso) {
-    total = piso;
-    pisoAplicado = true;
-  }
-  return { total, pisoAplicado };
+  return CidafCalc.aplicaRegrasTransversais(rawTotal, reincidencia, DATA.meta.regras_transversais);
 }
 
-function getAdvertenciaWarning(total) {
+function getAdvertenciaWarning(total, reincidencia) {
   const adv = DATA.meta.regras_transversais.advertencia;
-  if (total <= 0 || total >= adv.limite_urf) return null;
-  return `Multa inferior a ${adv.limite_urf} URF. Pode ser elegível à conversão em Auto de Advertência (${adv.base_legal}), se o infrator for primário (não autuado nos últimos 2 anos) e não houver dolo ou má-fé. Avaliação do servidor.`;
+  if (!CidafCalc.advertenciaPossivel(total, reincidencia, adv)) return null;
+  const condicoes = adv.condicoes.join("; ");
+  return `Multa inferior a ${formatNum(adv.limite_urf)} URF. Pode ser convertida em Auto de Advertência (${adv.base_legal}) se cumpridas cumulativamente as condições: ${condicoes}. Avaliação do servidor.`;
 }
 
 function renderResultTotal(totalUrf) {
   return `<div class="result-total">
     <div class="urf">${formatURF(totalUrf)} URF/AC</div>
-    <div class="reais">${formatBRL(urfToReais(totalUrf))}</div>
+    <div class="reais">${formatReaisDeUrf(totalUrf)}</div>
   </div>`;
+}
+
+/* "em dobro" quando o multiplicador é 2; caso contrário "multiplicada por N" */
+function textoMultiplicadorReincidencia() {
+  const m = DATA.meta.regras_transversais.reincidencia.multiplicador;
+  return m === 2 ? "em dobro" : `multiplicada por ${formatNum(m)}`;
 }
 
 /* Informações do auto de infração (parcelamento, prazo de recurso) */
@@ -158,7 +193,7 @@ function renderAutoInfoBox() {
     <ul>
       <li>Prazo de defesa/recurso: ${regras.prazo_recurso_dias} dias.</li>
       <li>Parcelamento: até ${p.max_parcelas} parcelas, parcela mínima de ${formatURF(p.parcela_minima_urf)} URF, ${p.juros} (${p.base_legal}).</li>
-      <li>Reincidência: multa em dobro na mesma infração; reabilitação em ${regras.reincidencia.reabilitacao_anos} anos (${regras.reincidencia.base_legal}).</li>
+      <li>Reincidência: multa ${textoMultiplicadorReincidencia()} na mesma infração; reabilitação em ${regras.reincidencia.reabilitacao_anos} anos (${regras.reincidencia.base_legal}).</li>
     </ul>
   </div>`;
 }
@@ -298,11 +333,15 @@ function renderMultaLinhas() {
     container.innerHTML = `
       <div class="field-group">
         <label for="vf-quantidade">Quantidade (${raw.por})</label>
-        <input type="number" id="vf-quantidade" min="1" step="1" value="${multaState.vfQuantidade}">
+        <input type="number" id="vf-quantidade" min="1" step="1" inputmode="numeric" value="${multaState.vfQuantidade ?? ""}">
+        <div class="field-error" id="vf-quantidade-err" role="alert" hidden></div>
       </div>
     `;
     el("vf-quantidade").addEventListener("input", (e) => {
-      multaState.vfQuantidade = Math.max(0, Number(e.target.value) || 0);
+      const r = readNumberInput(e.target, { integer: true, min: 1 });
+      multaState.vfQuantidade = r.ok ? r.value : null;
+      multaState.vfErr = r.msg;
+      showFieldError(e.target, r.msg);
       recomputeMulta();
     });
     return;
@@ -314,46 +353,56 @@ function renderMultaLinhas() {
     container.innerHTML = multaState.rows.map((row) => renderGrupoRowHtml(row)).join("");
   }
 
+  const findRow = (target) => multaState.rows.find((r) => r.id === Number(target.dataset.rowid));
+
   container.querySelectorAll("[data-role='especie-select']").forEach((sel) => {
     sel.addEventListener("change", (e) => {
-      const rowId = Number(e.target.dataset.rowid);
-      const row = multaState.rows.find((r) => r.id === rowId);
+      const row = findRow(e.target);
       row.especie = e.target.value;
       row.quantidade = 1;
+      row.qtyErr = "";
       row.manualUrf = null;
+      row.manualErr = "";
       renderMultaLinhas();
       recomputeMulta();
     });
   });
   container.querySelectorAll("[data-role='grupo-select']").forEach((sel) => {
     sel.addEventListener("change", (e) => {
-      const rowId = Number(e.target.dataset.rowid);
-      const row = multaState.rows.find((r) => r.id === rowId);
-      row.grupoId = e.target.value;
+      findRow(e.target).grupoId = e.target.value;
       recomputeMulta();
     });
   });
   container.querySelectorAll("[data-role='qty']").forEach((inp) => {
     inp.addEventListener("input", (e) => {
-      const rowId = Number(e.target.dataset.rowid);
-      const row = multaState.rows.find((r) => r.id === rowId);
-      row.quantidade = Math.max(0, Number(e.target.value) || 0);
+      const row = findRow(e.target);
+      const r = readNumberInput(e.target, { integer: true, min: 0 });
+      row.quantidade = r.ok ? r.value : null;
+      row.qtyErr = r.msg;
+      showFieldError(e.target, r.msg);
       recomputeMulta();
     });
   });
   container.querySelectorAll("[data-role='manual-urf']").forEach((inp) => {
     inp.addEventListener("input", (e) => {
-      const rowId = Number(e.target.dataset.rowid);
-      const row = multaState.rows.find((r) => r.id === rowId);
-      row.manualUrf = Number(e.target.value) || 0;
+      const row = findRow(e.target);
+      const item = getEspecieItem(row.especie);
+      const r = readNumberInput(e.target, { integer: false, min: item.urf_min, max: item.urf_max });
+      row.manualUrf = r.ok ? r.value : null;
+      row.manualErr = r.msg;
+      showFieldError(e.target, r.msg);
       recomputeMulta();
     });
   });
   container.querySelectorAll("[data-role='remove-row']").forEach((btn) => {
     btn.addEventListener("click", (e) => {
-      removeMultaRow(Number(e.target.dataset.rowid));
+      removeMultaRow(Number(e.currentTarget.dataset.rowid));
     });
   });
+}
+
+function isEspecieManual(item) {
+  return item.urf === undefined && item.urf_variavel === undefined && item.urf_min !== undefined;
 }
 
 function renderSpeciesRowHtml(row) {
@@ -362,32 +411,31 @@ function renderSpeciesRowHtml(row) {
     `<option value="${it.especie}" ${it.especie === row.especie ? "selected" : ""}>${it.especie}</option>`
   ).join("");
 
+  const manual = isEspecieManual(especieItem);
   let extraField = "";
-  if (especieItem.urf === undefined && especieItem.urf_variavel === undefined && especieItem.urf_min !== undefined) {
+  if (manual) {
     extraField = `
       <div class="field-group">
-        <label>Valor URF definido (entre ${formatURF(especieItem.urf_min)} e ${formatURF(especieItem.urf_max)})</label>
-        <input type="number" step="0.001" min="${especieItem.urf_min}" max="${especieItem.urf_max}"
+        <label for="manual-urf-${row.id}">Valor URF definido (entre ${formatURF(especieItem.urf_min)} e ${formatURF(especieItem.urf_max)})</label>
+        <input type="number" id="manual-urf-${row.id}" step="0.001" min="${especieItem.urf_min}" max="${especieItem.urf_max}" inputmode="decimal"
           data-role="manual-urf" data-rowid="${row.id}" value="${row.manualUrf ?? ""}">
-        <div class="field-error" id="manual-err-${row.id}" hidden></div>
+        <div class="field-error" id="manual-urf-${row.id}-err" role="alert" ${row.manualErr ? "" : "hidden"}>${row.manualErr || ""}</div>
       </div>`;
   }
-
-  const qtyLabel = `Quantidade (${especieItem.forma})`;
-  const showQty = especieItem.urf_min === undefined || especieItem.urf_variavel !== undefined || especieItem.urf !== undefined;
 
   return `
     <div class="linha-item">
       <div class="field-group">
-        <label>Espécie</label>
-        <select data-role="especie-select" data-rowid="${row.id}">${options}</select>
+        <label for="especie-${row.id}">Espécie</label>
+        <select id="especie-${row.id}" data-role="especie-select" data-rowid="${row.id}">${options}</select>
       </div>
-      ${showQty ? `
+      ${manual ? "" : `
       <div class="field-group">
-        <label>${qtyLabel}</label>
-        <input type="number" min="0" step="1" data-role="qty" data-rowid="${row.id}" value="${row.quantidade}">
-      </div>` : ""}
-      <button type="button" class="btn-remove" data-role="remove-row" data-rowid="${row.id}">Remover</button>
+        <label for="qty-${row.id}">Quantidade (${especieItem.forma})</label>
+        <input type="number" id="qty-${row.id}" min="0" step="1" inputmode="numeric" data-role="qty" data-rowid="${row.id}" value="${row.quantidade ?? ""}">
+        <div class="field-error" id="qty-${row.id}-err" role="alert" ${row.qtyErr ? "" : "hidden"}>${row.qtyErr || ""}</div>
+      </div>`}
+      <button type="button" class="btn-remove" data-role="remove-row" data-rowid="${row.id}" aria-label="Remover ${especieItem.especie}">Remover</button>
       ${extraField}
       ${especieItem.nota ? `<div class="subtotal">${especieItem.nota}</div>` : ""}
       <div class="subtotal" id="subtotal-row-${row.id}"></div>
@@ -402,72 +450,92 @@ function renderGrupoRowHtml(row) {
   return `
     <div class="linha-item">
       <div class="field-group">
-        <label>Grupo</label>
-        <select data-role="grupo-select" data-rowid="${row.id}">${options}</select>
+        <label for="grupo-${row.id}">Grupo</label>
+        <select id="grupo-${row.id}" data-role="grupo-select" data-rowid="${row.id}">${options}</select>
       </div>
       <div class="field-group">
-        <label>Quantidade (cabeça)</label>
-        <input type="number" min="0" step="1" data-role="qty" data-rowid="${row.id}" value="${row.quantidade}">
+        <label for="qty-${row.id}">Quantidade (cabeça)</label>
+        <input type="number" id="qty-${row.id}" min="0" step="1" inputmode="numeric" data-role="qty" data-rowid="${row.id}" value="${row.quantidade ?? ""}">
+        <div class="field-error" id="qty-${row.id}-err" role="alert" ${row.qtyErr ? "" : "hidden"}>${row.qtyErr || ""}</div>
       </div>
-      <button type="button" class="btn-remove" data-role="remove-row" data-rowid="${row.id}">Remover</button>
+      <button type="button" class="btn-remove" data-role="remove-row" data-rowid="${row.id}" aria-label="Remover linha">Remover</button>
       <div class="subtotal" id="subtotal-row-${row.id}"></div>
     </div>
   `;
 }
 
-function computeSpeciesRowSubtotal(row, multiplicador) {
-  const item = getEspecieItem(row.especie);
-  let base;
-  if (item.urf !== undefined) {
-    base = row.quantidade * item.urf;
-  } else if (item.urf_variavel !== undefined) {
-    base = row.quantidade * item.urf_variavel + item.urf_fixo_por_auto;
-  } else {
-    // URF manual: usa o valor limitado à faixa permitida
-    const raw = row.manualUrf || 0;
-    base = raw > 0 ? clamp(raw, item.urf_min, item.urf_max) : 0;
-    const err = el(`manual-err-${row.id}`);
-    if (err) {
-      const fora = raw > 0 && (raw < item.urf_min || raw > item.urf_max);
-      err.hidden = !fora;
-      if (fora) err.textContent = `Valor fora da faixa permitida (${formatURF(item.urf_min)} a ${formatURF(item.urf_max)} URF). O cálculo usa o limite mais próximo.`;
+/* Retorna mensagem de erro se algum campo do cálculo de multa estiver inválido. */
+function multaErroEntrada() {
+  if (multaState.tipo === "valor_fixo") {
+    return multaState.vfQuantidade === null ? "Corrija a quantidade informada." : null;
+  }
+  if (multaState.rows.length === 0) return "Adicione ao menos uma espécie/grupo.";
+  for (const row of multaState.rows) {
+    if (multaState.tipo === "por_cabeca" && isEspecieManual(getEspecieItem(row.especie))) {
+      if (row.manualUrf === null || row.manualUrf === undefined) return "Informe o valor URF definido (dentro da faixa permitida).";
+    } else if (row.quantidade === null || row.quantidade === undefined) {
+      return "Corrija as quantidades destacadas.";
     }
   }
-  return base * multiplicador;
+  return null;
 }
 
 function recomputeMulta() {
   if (!multaState.infracao) return;
+
+  const erro = multaErroEntrada();
+  if (erro) {
+    multaState.lastCalc = null;
+    el("multa-resultado").innerHTML = renderResultadoInvalido(erro);
+    return;
+  }
+
   let rawTotal = 0;
-  const breakdown = [];
+  let breakdown = [];
 
   if (multaState.tipo === "por_cabeca") {
     const mult = multaState.infracao.multiplicador;
-    multaState.rows.forEach((row) => {
-      const subtotal = computeSpeciesRowSubtotal(row, mult);
-      rawTotal += subtotal;
+    const res = CidafCalc.calculaPorCabeca(
+      multaState.rows.map((row) => ({ item: getEspecieItem(row.especie), quantidade: row.quantidade, manualUrf: row.manualUrf })),
+      mult
+    );
+    rawTotal = res.rawTotal;
+    breakdown = res.linhas;
+    multaState.rows.forEach((row, i) => {
       const span = el(`subtotal-row-${row.id}`);
-      if (span) span.textContent = `Subtotal: ${formatURF(subtotal)} URF`;
-      breakdown.push({ label: row.especie, qtd: row.quantidade, subtotal });
+      if (span) span.textContent = `Subtotal: ${formatURF(res.linhas[i].subtotal)} URF`;
     });
   } else if (multaState.tipo === "declaracao_rebanho") {
     multaState.rows.forEach((row) => {
       const grupoItem = DATA.infracoes_declaracao_rebanho.itens.find((i) => i.id === row.grupoId);
-      const subtotal = row.quantidade * grupoItem.urf;
-      rawTotal += subtotal;
+      const subtotal = CidafCalc.calculaPorUnidade(row.quantidade, grupoItem.urf);
+      rawTotal = CidafCalc.intParaUrf(CidafCalc.urfParaInt(rawTotal) + CidafCalc.urfParaInt(subtotal));
       const span = el(`subtotal-row-${row.id}`);
       if (span) span.textContent = `Subtotal: ${formatURF(subtotal)} URF`;
-      breakdown.push({ label: grupoItem.grupo, qtd: row.quantidade, subtotal });
+      breakdown.push({ label: grupoItem.grupo, quantidade: row.quantidade, unidade: grupoItem.por, urfUnit: grupoItem.urf, multiplicador: 1, subtotal });
     });
   } else {
     const raw = multaState.infracao;
-    rawTotal = raw.valor_urf * multaState.vfQuantidade;
-    breakdown.push({ label: raw.descricao, qtd: multaState.vfQuantidade, subtotal: rawTotal });
+    rawTotal = CidafCalc.calculaPorUnidade(multaState.vfQuantidade, raw.valor_urf);
+    breakdown.push({ label: raw.descricao, quantidade: multaState.vfQuantidade, unidade: raw.por, urfUnit: raw.valor_urf, multiplicador: 1, subtotal: rawTotal });
+  }
+
+  if (rawTotal <= 0) {
+    multaState.lastCalc = null;
+    el("multa-resultado").innerHTML = renderResultadoInvalido("Informe ao menos uma quantidade maior que zero.");
+    return;
   }
 
   const { total, pisoAplicado } = applyRegrasTransversais(rawTotal, multaState.reincidencia);
   multaState.lastCalc = { total, breakdown, pisoAplicado };
   renderMultaResultado(total, breakdown, pisoAplicado);
+}
+
+/* "3 cabeça × 2,5 URF × 2" */
+function memoriaLinha(b) {
+  let s = `${formatNum(b.quantidade)} ${b.unidade} × ${formatURF(b.urfUnit)} URF`;
+  if (b.multiplicador && b.multiplicador !== 1) s += ` × ${formatNum(b.multiplicador)}`;
+  return s;
 }
 
 function buildMultaAutoTexto() {
@@ -483,16 +551,16 @@ function buildMultaAutoTexto() {
   lines.push("");
   lines.push("Memória de cálculo:");
   calc.breakdown.forEach((b) => {
-    lines.push(`- ${b.label}: ${b.qtd} — subtotal ${formatURF(b.subtotal)} URF`);
+    lines.push(`- ${b.label}: ${memoriaLinha(b)} = ${formatURF(b.subtotal)} URF`);
   });
   if (multaState.reincidencia) {
-    lines.push(`- Reincidência: valor aplicado em dobro (${regras.reincidencia.base_legal}).`);
+    lines.push(`- Reincidência: valor aplicado ${textoMultiplicadorReincidencia()} (${regras.reincidencia.base_legal}).`);
   }
   if (calc.pisoAplicado) {
     lines.push(`- Aplicado o piso mínimo de ${formatURF(regras.piso_multa_urf.valor)} URF (${regras.piso_multa_urf.base_legal}).`);
   }
   lines.push("");
-  lines.push(`VALOR DA MULTA: ${formatURF(calc.total)} URF/AC = ${formatBRL(urfToReais(calc.total))}`);
+  lines.push(`VALOR DA MULTA: ${formatURF(calc.total)} URF/AC = ${formatReaisDeUrf(calc.total)}`);
   lines.push(`(URF/AC ${urf.exercicio} = ${formatBRL(urf.valor_reais)} — ${urf.fonte})`);
   lines.push("");
   lines.push(`Prazo de defesa/recurso: ${regras.prazo_recurso_dias} dias. Parcelamento: até ${regras.parcelamento.max_parcelas} parcelas, parcela mínima de ${formatURF(regras.parcelamento.parcela_minima_urf)} URF, ${regras.parcelamento.juros} (${regras.parcelamento.base_legal}).`);
@@ -504,20 +572,20 @@ function buildMultaAutoTexto() {
 
 function renderMultaResultado(total, breakdown, pisoAplicado) {
   const box = el("multa-resultado");
-  const warning = getAdvertenciaWarning(total);
+  const warning = getAdvertenciaWarning(total, multaState.reincidencia);
 
   let html = renderResultTotal(total);
 
   if (breakdown.length > 1 || multaState.tipo !== "valor_fixo") {
-    html += `<table class="result-table"><thead><tr><th>Item</th><th>Qtd.</th><th>Subtotal (URF)</th></tr></thead><tbody>`;
+    html += `<table class="result-table"><thead><tr><th>Item</th><th>Cálculo</th><th>Subtotal (URF)</th></tr></thead><tbody>`;
     breakdown.forEach((b) => {
-      html += `<tr><td>${b.label}</td><td>${b.qtd}</td><td>${formatURF(b.subtotal)}</td></tr>`;
+      html += `<tr><td>${b.label}</td><td>${memoriaLinha(b)}</td><td>${formatURF(b.subtotal)}</td></tr>`;
     });
     html += `</tbody></table>`;
   }
 
   if (multaState.reincidencia) {
-    html += `<div class="alert-box info">Reincidência aplicada: valor multiplicado por ${DATA.meta.regras_transversais.reincidencia.multiplicador}.</div>`;
+    html += `<div class="alert-box info">Reincidência aplicada: valor multiplicado por ${formatNum(DATA.meta.regras_transversais.reincidencia.multiplicador)}.</div>`;
   }
   if (pisoAplicado) {
     html += `<div class="alert-box info">Aplicado o piso mínimo de ${formatURF(DATA.meta.regras_transversais.piso_multa_urf.valor)} URF (${DATA.meta.regras_transversais.piso_multa_urf.base_legal}).</div>`;
@@ -549,7 +617,24 @@ function resetMultaState() {
   renderMultaLista();
 }
 
+/* Rótulos do seletor de tipo e da reincidência vêm do JSON (fonte única). */
+function renderMultaRotulos() {
+  const mults = DATA.infracoes_por_cabeca.multiplicadores || {};
+  const paragrafos = Object.values(mults).map((v) => v.replace(/^art\.\s*\d+,\s*/, "")).join("/");
+  const artigo = (Object.values(mults)[0] || "").match(/^art\.\s*\d+/);
+  const tipo = el("multa-tipo");
+  tipo.querySelector("option[value='por_cabeca']").textContent =
+    `Por cabeça (Anexo II) - ${artigo ? artigo[0] + ", " : ""}${paragrafos}`;
+  tipo.querySelector("option[value='declaracao_rebanho']").textContent =
+    `Declaração de rebanho fora do prazo - ${DATA.infracoes_declaracao_rebanho.base_legal}`;
+  tipo.querySelector("option[value='valor_fixo']").textContent =
+    `Valor fixo - ${DATA.infracoes_valor_fixo.base_legal}`;
+  el("multa-reincidencia-label").textContent =
+    `Reincidência (multiplica o total por ${formatNum(DATA.meta.regras_transversais.reincidencia.multiplicador)})`;
+}
+
 function setupMultas() {
+  renderMultaRotulos();
   el("multa-tipo").addEventListener("change", (e) => {
     multaState.tipo = e.target.value;
     multaState.infracao = null;
@@ -646,13 +731,32 @@ function buildTaxaCopiaTexto() {
   lines.push(`TAXA: ${it.descricao}`);
   lines.push(`Previsão legal: ${previsao} do ${DATA.meta.decreto_base}.`);
   if (sel.kind === "taxa" && it.id === "tx_IX") {
-    lines.push(`Folhas: ${taxaState.folhas}`);
+    lines.push(`Folhas: ${formatNum(taxaState.folhas)} (${formatURF(it.urf)} URF a primeira + ${formatURF(it.urf_folha_adicional)} URF por folha adicional)`);
   } else {
-    lines.push(`Quantidade: ${taxaState.quantidade} (${it.unidade})`);
+    lines.push(`Quantidade: ${formatNum(taxaState.quantidade)} (${it.unidade}) × ${formatURF(taxaState.lastUnit)} URF`);
   }
-  lines.push(`VALOR: ${formatURF(taxaState.lastTotal)} URF/AC = ${formatBRL(urfToReais(taxaState.lastTotal))}`);
+  lines.push(`VALOR: ${formatURF(taxaState.lastTotal)} URF/AC = ${formatReaisDeUrf(taxaState.lastTotal)}`);
   lines.push(`(URF/AC ${urf.exercicio} = ${formatBRL(urf.valor_reais)} — ${urf.fonte})`);
   return lines.join("\n");
+}
+
+/* Campo de quantidade padrão das taxas (inteiro >= 0) */
+function taxaQuantidadeFieldHtml(unidade) {
+  return `
+    <div class="field-group">
+      <label for="taxa-quantidade">Quantidade (${unidade})</label>
+      <input type="number" id="taxa-quantidade" min="0" step="1" inputmode="numeric" value="${taxaState.quantidade ?? ""}">
+      <div class="field-error" id="taxa-quantidade-err" role="alert" hidden></div>
+    </div>`;
+}
+
+function bindTaxaQuantidade() {
+  el("taxa-quantidade").addEventListener("input", (e) => {
+    const r = readNumberInput(e.target, { integer: true, min: 0 });
+    taxaState.quantidade = r.ok ? r.value : null;
+    showFieldError(e.target, r.msg);
+    recomputeTaxa();
+  });
 }
 
 function renderTaxaDetalhe() {
@@ -669,7 +773,10 @@ function renderTaxaDetalhe() {
       campos.innerHTML = "";
       resultado.innerHTML = `<div class="alert-box info">Esta taxa é calculada na aba GTA.</div>
         <button type="button" class="btn-primary" id="taxa-ir-gta">Ir para GTA</button>`;
-      el("taxa-ir-gta").addEventListener("click", () => showView("view-gta"));
+      el("taxa-ir-gta").addEventListener("click", () => {
+        resetGtaState();
+        showView("view-gta");
+      });
       return;
     }
 
@@ -677,25 +784,21 @@ function renderTaxaDetalhe() {
       campos.innerHTML = `
         <div class="field-group">
           <label for="taxa-folhas">Número de folhas</label>
-          <input type="number" id="taxa-folhas" min="1" step="1" value="${taxaState.folhas}">
+          <input type="number" id="taxa-folhas" min="1" step="1" inputmode="numeric" value="${taxaState.folhas ?? ""}">
+          <div class="field-error" id="taxa-folhas-err" role="alert" hidden></div>
         </div>`;
       el("taxa-folhas").addEventListener("input", (e) => {
-        taxaState.folhas = Math.max(1, Number(e.target.value) || 1);
+        const r = readNumberInput(e.target, { integer: true, min: 1 });
+        taxaState.folhas = r.ok ? r.value : null;
+        showFieldError(e.target, r.msg);
         recomputeTaxa();
       });
       recomputeTaxa();
       return;
     }
 
-    campos.innerHTML = `
-      <div class="field-group">
-        <label for="taxa-quantidade">Quantidade (${it.unidade})</label>
-        <input type="number" id="taxa-quantidade" min="0" step="1" value="${taxaState.quantidade}">
-      </div>`;
-    el("taxa-quantidade").addEventListener("input", (e) => {
-      taxaState.quantidade = Math.max(0, Number(e.target.value) || 0);
-      recomputeTaxa();
-    });
+    campos.innerHTML = taxaQuantidadeFieldHtml(it.unidade);
+    bindTaxaQuantidade();
     recomputeTaxa();
     return;
   }
@@ -729,75 +832,66 @@ function renderTaxaDetalhe() {
     }
 
     if (it.urf_min !== undefined) {
+      taxaState.manualUrf = it.urf_min;
       campos.innerHTML = `
         <div class="field-group">
-          <label>Valor URF definido (entre ${formatURF(it.urf_min)} e ${formatURF(it.urf_max)})</label>
-          <input type="number" id="taxa-manual-urf" step="0.01" min="${it.urf_min}" max="${it.urf_max}" value="${taxaState.manualUrf ?? it.urf_min}">
-          <div class="field-error" id="taxa-manual-err" hidden></div>
-        </div>
-        <div class="field-group">
-          <label for="taxa-quantidade">Quantidade (${it.unidade})</label>
-          <input type="number" id="taxa-quantidade" min="0" step="1" value="${taxaState.quantidade}">
-        </div>`;
+          <label for="taxa-manual-urf">Valor URF definido (entre ${formatURF(it.urf_min)} e ${formatURF(it.urf_max)})</label>
+          <input type="number" id="taxa-manual-urf" step="0.01" min="${it.urf_min}" max="${it.urf_max}" inputmode="decimal" value="${taxaState.manualUrf}">
+          <div class="field-error" id="taxa-manual-urf-err" role="alert" hidden></div>
+        </div>` + taxaQuantidadeFieldHtml(it.unidade);
       el("taxa-manual-urf").addEventListener("input", (e) => {
-        taxaState.manualUrf = Number(e.target.value) || 0;
+        const r = readNumberInput(e.target, { integer: false, min: it.urf_min, max: it.urf_max });
+        taxaState.manualUrf = r.ok ? r.value : null;
+        showFieldError(e.target, r.msg);
         recomputeTaxa();
       });
-      el("taxa-quantidade").addEventListener("input", (e) => {
-        taxaState.quantidade = Math.max(0, Number(e.target.value) || 0);
-        recomputeTaxa();
-      });
-      taxaState.manualUrf = it.urf_min;
+      bindTaxaQuantidade();
       recomputeTaxa();
       return;
     }
 
-    campos.innerHTML = `
-      <div class="field-group">
-        <label for="taxa-quantidade">Quantidade (${it.unidade})</label>
-        <input type="number" id="taxa-quantidade" min="0" step="1" value="${taxaState.quantidade}">
-      </div>`;
-    el("taxa-quantidade").addEventListener("input", (e) => {
-      taxaState.quantidade = Math.max(0, Number(e.target.value) || 0);
-      recomputeTaxa();
-    });
+    campos.innerHTML = taxaQuantidadeFieldHtml(it.unidade);
+    bindTaxaQuantidade();
     recomputeTaxa();
   }
 }
 
 function recomputeTaxa() {
   const sel = taxaState.selecionado;
+  const resultado = el("taxa-resultado");
   let total = 0;
+  let unit = null;
+
+  const invalido = (msg) => {
+    taxaState.lastTotal = null;
+    resultado.innerHTML = renderResultadoInvalido(msg);
+  };
 
   if (sel.kind === "taxa") {
     const it = sel.data;
     if (it.id === "tx_IX") {
-      total = it.urf + Math.max(0, taxaState.folhas - 1) * it.urf_folha_adicional;
+      if (taxaState.folhas === null) return invalido("Corrija o número de folhas.");
+      total = CidafCalc.calculaTaxaFolhas(it, taxaState.folhas);
     } else {
-      total = it.urf * taxaState.quantidade;
+      if (taxaState.quantidade === null) return invalido("Corrija a quantidade informada.");
+      unit = it.urf;
+      total = CidafCalc.calculaPorUnidade(taxaState.quantidade, unit);
     }
   } else if (sel.kind === "lab-item") {
     const it = sel.data;
-    let taxa;
-    if (it.urf_min !== undefined) {
-      const raw = taxaState.manualUrf || 0;
-      taxa = raw > 0 ? clamp(raw, it.urf_min, it.urf_max) : 0;
-      const err = el("taxa-manual-err");
-      if (err) {
-        const fora = raw > 0 && (raw < it.urf_min || raw > it.urf_max);
-        err.hidden = !fora;
-        if (fora) err.textContent = `Valor fora da faixa permitida (${formatURF(it.urf_min)} a ${formatURF(it.urf_max)} URF). O cálculo usa o limite mais próximo.`;
-      }
-    } else {
-      taxa = it.urf;
-    }
-    total = taxa * taxaState.quantidade;
+    if (it.urf_min !== undefined && taxaState.manualUrf === null) return invalido("Informe o valor URF definido (dentro da faixa permitida).");
+    if (taxaState.quantidade === null) return invalido("Corrija a quantidade informada.");
+    unit = it.urf_min !== undefined ? taxaState.manualUrf : it.urf;
+    total = CidafCalc.calculaPorUnidade(taxaState.quantidade, unit);
   } else {
     return;
   }
 
+  if (total <= 0) return invalido("Informe uma quantidade maior que zero.");
+
   taxaState.lastTotal = total;
-  el("taxa-resultado").innerHTML = renderResultTotal(total) +
+  taxaState.lastUnit = unit;
+  resultado.innerHTML = renderResultTotal(total) +
     `<button type="button" class="btn-copy" id="taxa-copiar">Copiar resultado</button>`;
   attachCopyButton("taxa-copiar", buildTaxaCopiaTexto);
 }
@@ -837,13 +931,6 @@ const gtaState = {
   lastDetalhe: "",
 };
 
-/* Regra de faixa dos alevinos (vem do JSON: regra_faixa) */
-function getAlevinosFaixa(item) {
-  const base = item.regra_faixa.find((f) => f.ate_milheiros !== undefined);
-  const adicional = item.regra_faixa.find((f) => f.acima_milheiros !== undefined);
-  return { base, adicional };
-}
-
 function renderGtaLista() {
   const container = el("gta-lista");
   const itens = DATA.tabela_gta_anexo_iii.itens.filter((it) =>
@@ -876,10 +963,11 @@ function selectGta(item) {
   el("gta-detalhe").hidden = false;
   el("gta-infracao-texto").innerHTML = `<div>GTA: ${item.grupo}</div><div class="previsao">${DATA.tabela_gta_anexo_iii.base_legal}</div>`;
 
+  const decimal = item.id === "gta_peixes_pescado";
   const campos = el("gta-campos");
   let label = "Quantidade";
   if (item.id === "gta_peixes_alevinos") label = "Quantidade de alevinos";
-  else if (item.id === "gta_peixes_pescado") label = "Toneladas";
+  else if (decimal) label = "Toneladas";
   else if (item.tamanho_grupo) label = `Quantidade (${item.grupo.toLowerCase()})`;
   else if (item.unidade.includes("documento")) label = "Número de documentos (GTA)";
   else label = "Quantidade de animais";
@@ -887,10 +975,14 @@ function selectGta(item) {
   campos.innerHTML = `
     <div class="field-group">
       <label for="gta-quantidade">${label}</label>
-      <input type="number" id="gta-quantidade" min="0" step="${item.id === "gta_peixes_pescado" ? "0.01" : "1"}" value="${gtaState.quantidade}">
+      <input type="${decimal ? "text" : "number"}" id="gta-quantidade" min="0" step="${decimal ? "0.01" : "1"}"
+        inputmode="${decimal ? "decimal" : "numeric"}" value="${gtaState.quantidade}">
+      <div class="field-error" id="gta-quantidade-err" role="alert" hidden></div>
     </div>`;
   el("gta-quantidade").addEventListener("input", (e) => {
-    gtaState.quantidade = Math.max(0, Number(e.target.value) || 0);
+    const r = readNumberInput(e.target, { integer: !decimal, min: 0 });
+    gtaState.quantidade = r.ok ? r.value : null;
+    showFieldError(e.target, r.msg);
     recomputeGta();
   });
   recomputeGta();
@@ -903,44 +995,36 @@ function buildGtaCopiaTexto() {
   const lines = [];
   lines.push(`GTA: ${item.grupo}`);
   lines.push(`Previsão legal: ${DATA.tabela_gta_anexo_iii.base_legal} do ${DATA.meta.decreto_base}.`);
-  lines.push(`Quantidade informada: ${gtaState.quantidade}${gtaState.lastDetalhe ? " (" + gtaState.lastDetalhe + ")" : ""}`);
-  lines.push(`VALOR: ${formatURF(gtaState.lastTotal)} URF/AC = ${formatBRL(urfToReais(gtaState.lastTotal))}`);
+  lines.push(`Quantidade informada: ${formatNum(gtaState.quantidade)}${gtaState.lastDetalhe ? " (" + gtaState.lastDetalhe + ")" : ""}`);
+  lines.push(`VALOR: ${formatURF(gtaState.lastTotal)} URF/AC = ${formatReaisDeUrf(gtaState.lastTotal)}`);
   lines.push(`(URF/AC ${urf.exercicio} = ${formatBRL(urf.valor_reais)} — ${urf.fonte})`);
   return lines.join("\n");
 }
 
 function recomputeGta() {
   const item = gtaState.selecionado;
-  const qtd = gtaState.quantidade;
-  let total = 0;
-  let detalhe = "";
-
-  if (item.id === "gta_peixes_alevinos") {
-    if (qtd > 0) {
-      const { base, adicional } = getAlevinosFaixa(item);
-      const milheiros = Math.ceil(qtd / 1000);
-      if (milheiros <= base.ate_milheiros) {
-        total = base.urf;
-      } else {
-        total = base.urf + (milheiros - base.ate_milheiros) * adicional.urf_por_milheiro_ou_fracao_adicional;
-      }
-      detalhe = `${milheiros} milheiro(s) ou fração`;
-    }
-  } else if (item.id === "gta_peixes_pescado") {
-    const toneladas = Math.ceil(qtd);
-    total = toneladas * item.urf;
-    detalhe = `${toneladas} tonelada(s) ou fração`;
-  } else if (item.tamanho_grupo) {
-    const grupos = Math.ceil(qtd / item.tamanho_grupo);
-    total = grupos * item.urf;
-    detalhe = `${grupos} grupo(s) de até ${item.tamanho_grupo}`;
-  } else {
-    total = qtd * item.urf;
+  const resultado = el("gta-resultado");
+  if (gtaState.quantidade === null) {
+    gtaState.lastTotal = null;
+    resultado.innerHTML = renderResultadoInvalido("Corrija a quantidade informada.");
+    return;
   }
 
-  gtaState.lastTotal = total;
+  const r = CidafCalc.calculaGta(item, gtaState.quantidade);
+  let detalhe = "";
+  if (r.tipo === "milheiro") detalhe = `${formatNum(r.unidadesCobradas)} milheiro(s) ou fração`;
+  else if (r.tipo === "tonelada") detalhe = `${formatNum(r.unidadesCobradas)} tonelada(s) ou fração`;
+  else if (r.tipo === "grupo") detalhe = `${formatNum(r.unidadesCobradas)} grupo(s) de até ${item.tamanho_grupo}`;
+
+  if (r.total <= 0) {
+    gtaState.lastTotal = null;
+    resultado.innerHTML = renderResultadoInvalido("Informe uma quantidade maior que zero.");
+    return;
+  }
+
+  gtaState.lastTotal = r.total;
   gtaState.lastDetalhe = detalhe;
-  el("gta-resultado").innerHTML = renderResultTotal(total) +
+  resultado.innerHTML = renderResultTotal(r.total) +
     (detalhe ? `<p class="text-muted">${detalhe}</p>` : "") +
     `<button type="button" class="btn-copy" id="gta-copiar">Copiar resultado</button>`;
   attachCopyButton("gta-copiar", buildGtaCopiaTexto);
@@ -1026,8 +1110,7 @@ function buildSearchIndex() {
   DATA.tabela_gta_anexo_iii.itens.forEach((it) => {
     let ref;
     if (it.regra_faixa) {
-      const base = it.regra_faixa.find((f) => f.ate_milheiros !== undefined);
-      const adicional = it.regra_faixa.find((f) => f.acima_milheiros !== undefined);
+      const { base, adicional } = CidafCalc.getAlevinosFaixa(it);
       ref = `Até ${base.ate_milheiros} milheiros: ${formatURF(base.urf)} URF; acima, +${formatURF(adicional.urf_por_milheiro_ou_fracao_adicional)} URF por milheiro ou fração`;
     } else if (it.tamanho_grupo) {
       ref = `${formatURF(it.urf)} URF a cada grupo de ${it.tamanho_grupo}`;
@@ -1093,14 +1176,21 @@ async function init() {
     return;
   }
 
-  renderFooter();
-  renderHomeDisclaimer();
-  setupNav();
-  setupMultas();
-  setupTaxas();
-  setupGta();
-  buildSearchIndex();
-  setupBusca();
+  try {
+    renderFooter();
+    renderHomeDisclaimer();
+    setupNav();
+    setupMultas();
+    setupTaxas();
+    setupGta();
+    buildSearchIndex();
+    setupBusca();
+  } catch (e) {
+    el("app").innerHTML = `<div class="alert-box warning" style="margin:16px">
+      A base de dados do aplicativo está com formato inválido. Avise o responsável pelo app.
+    </div>`;
+    console.error(e);
+  }
 
   const isLocalDev = ["localhost", "127.0.0.1"].includes(location.hostname);
   if ("serviceWorker" in navigator) {
@@ -1109,9 +1199,26 @@ async function init() {
         regs.forEach((reg) => reg.unregister());
       });
     } else {
+      setupUpdateBanner();
       navigator.serviceWorker.register("service-worker.js").catch(() => {});
     }
   }
+}
+
+/*
+ * Quando um novo service worker (novo CACHE_VERSION) assume o controle, a página
+ * aberta ainda usa os dados antigos (ex.: URF do ano anterior). Mostra um aviso
+ * para recarregar. Só vale se já havia um SW controlando (não na 1ª instalação).
+ */
+function setupUpdateBanner() {
+  const tinhaControlador = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!tinhaControlador) return;
+    const banner = el("update-banner");
+    if (!banner) return;
+    banner.hidden = false;
+    el("update-reload").addEventListener("click", () => window.location.reload(), { once: true });
+  });
 }
 
 init();

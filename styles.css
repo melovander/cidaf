@@ -409,3 +409,24 @@ main#app {
 
 .text-muted { color: var(--color-text-muted); }
 .mt-8 { margin-top: 8px; }
+
+/* Aviso de nova versão (novo CACHE_VERSION no service worker) */
+.update-banner {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 72px;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--color-warning-bg);
+  border: 1px solid var(--color-warning-border);
+  color: #5c4a00;
+  border-radius: 8px;
+  padding: 10px 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, .2);
+}
+.update-banner[hidden] { display: none; }
